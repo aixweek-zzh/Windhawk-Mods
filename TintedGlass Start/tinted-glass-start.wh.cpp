@@ -2,7 +2,7 @@
 // @id              tinted-glass-start
 // @name            TintedGlass Start
 // @description     Windows 11 开始菜单和搜索 · 精简首页、玻璃背景、透明度与文件夹同步
-// @version         1.5.0
+// @version         1.5.1
 // @author          Local
 // @include         StartMenuExperienceHost.exe
 // @include         SearchHost.exe
@@ -957,7 +957,10 @@ void alignFirstRow(const Layout& l) {
     } catch (...) { Wh_Log(L"图标尚未完成布局 %08X",winrt::to_hresult()); }
     // 滚动时不追随离开顶部的首行，避免把滚动量误当作空白。
     if (std::abs(top-margin.Top-84.)>24.) top=84.+margin.Top;
-    double gap=std::abs(left-right)>70. ? std::min(left,right) : (left+right)*.5;
+    // 自动模式使用固定网格的左右留白，而不是使用当前首行的 Y 位置或
+    // 不完整首行元素推导间距。固定高度较大时，系统会把图标区垂直居中，
+    // 旧逻辑会把这段居中空白误认为顶部留白。
+    double gap=kSideGap;
     double desired=std::clamp(topGap<0 ? std::round(gap-autoTopOffset) : double(topGap),
                               0.,std::max(0.,l.panelH-180.));
     if (diagnostic) {
