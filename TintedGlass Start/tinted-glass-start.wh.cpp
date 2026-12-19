@@ -2,7 +2,7 @@
 // @id              tinted-glass-start
 // @name            TintedGlass Start
 // @description     Windows 11 开始菜单和搜索 · 精简首页、玻璃背景、透明度与文件夹同步
-// @version         1.5.1
+// @version         1.6.0
 // @author          Local
 // @include         StartMenuExperienceHost.exe
 // @include         SearchHost.exe
@@ -790,6 +790,11 @@ struct Edit {
 std::vector<Edit> edits;
 Window current{nullptr};
 winrt::event_token visibility{};
+struct HiddenWatch {
+    winrt::weak_ref<Elem> target;
+    int64_t token{};
+};
+std::vector<HiddenWatch> hiddenWatches;
 UINT_PTR timer{};
 int phase{}, columns{kDefaultColumns}, height{}, topGap{-1}, autoTopOffset{10}, opacity{50};
 bool busy{}, diagnostic{};
@@ -855,7 +860,28 @@ Surface glass, soft, search;
 
 RevealBorderBrush highlight{nullptr};
 
+void stopHiddenWatches() {
+    for (auto& watch : hiddenWatches) {
+        try {
+            if (auto e = watch.target.get())
+                e.UnregisterPropertyChangedCallback(UIElement::VisibilityProperty(), watch.token);
+        } catch (...) { Wh_Log(L"解除固定区事件失败 %08X", winrt::to_hresult()); }
+    }
+    hiddenWatches.clear();
+}
+
+void enforceHidden(const winrt::weak_ref<Elem>& weak) noexcept {
+    try {
+        if (auto e = weak.get()) {
+            e.Visibility(Visibility::Collapsed);
+            e.IsHitTestVisible(false);
+            if (auto control = e.try_as<Control>()) control.IsTabStop(false);
+        }
+    } catch (...) { Wh_Log(L"固定区控件重新出现时隐藏失败 %08X", winrt::to_hresult()); }
+}
+
 void restore() {
+    stopHiddenWatches();
     for (auto it = edits.rbegin(); it != edits.rend(); ++it) {
         try {
             if (auto e = it->target.get()) {
@@ -885,6 +911,24 @@ void put(const Elem& e, const DP& key, const Obj& value) {
 template<class T> void set(const Elem& e, const DP& key, T v) {
     if (winrt::unbox_value_or<T>(e.GetValue(key), T{}) != v)
         put(e, key, winrt::box_value(v));
+}
+void watchHidden(const Elem& e) {
+    auto found = std::find_if(hiddenWatches.begin(), hiddenWatches.end(),
+        [&](auto& watch) { return watch.target.get() == e; });
+    if (found != hiddenWatches.end()) return;
+
+    set(e, UIElement::VisibilityProperty(), Visibility::Collapsed);
+    set(e, UIElement::IsHitTestVisibleProperty(), false);
+    if (auto control = e.try_as<Control>())
+        set(control, Control::IsTabStopProperty(), false);
+
+    auto weak = winrt::make_weak(e);
+    auto token = e.RegisterPropertyChangedCallback(
+        UIElement::VisibilityProperty(),
+        [weak](DependencyObject const&, DP const&) noexcept {
+            enforceHidden(weak);
+        });
+    hiddenWatches.push_back({std::move(weak), token});
 }
 void background(const Border& b, const Brush& brush) {
     if (brush && b.Background() != brush) put(b, Border::BackgroundProperty(), brush);
@@ -984,7 +1028,9 @@ void decorate(const Elem& e, const Elem& parent, Layout& l, bool inFolder) {
         if (name == L"StartFrame") l.start=e;
         if (name == L"PinnedList" && !l.pinned) l.pinned=e.try_as<GridView>();
         if (name == L"PinnedListHeaderGrid" || name == L"ShowMorePinnedGrid") {
-            set(e, UIElement::VisibilityProperty(), Visibility::Collapsed);
+            // 只绑定一次可见性事件，不轮询布局。系统在拖动图标后重新显示
+            // 该控件时，回调会立即折叠它，并禁止鼠标和键盘交互。
+            watchHidden(e);
             l.hidden |= name == L"PinnedListHeaderGrid" ? 1 : 2;
             return;
         }
