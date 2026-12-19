@@ -1,0 +1,77 @@
+# TintedGlass Start 1.5.0
+
+这是一个面向 Windows 11 的 Windhawk 开始菜单模组。它只保留 TintedGlass 风格的玻璃材质，并补充开始菜单、搜索页和任务栏搜索浮窗的布局控制。
+
+## 已实现功能
+
+- 首页隐藏顶部搜索框、“已固定”标题和右侧“显示简略信息”按钮。
+- 保留原生键盘搜索逻辑。在开始菜单打开时直接输入文字，仍然进入 Windows 搜索结果页，搜索结果页保留输入框。
+- 首页、搜索页和任务栏搜索浮窗共用玻璃模糊、半透明调色、圆角和尺寸参数。
+- 固定应用文件夹展开层使用与主菜单相同的玻璃背景、模糊和圆角。
+- 玻璃背景使用高斯模糊 18 和半透明黑色调层，透明度可以在设置中用百分比调整。
+- 设置修改后会立即刷新已注入的界面。重新打开开始菜单即可看到完整效果。
+
+## 设置说明
+
+### 每行图标数量
+
+宽度不再直接填写逻辑像素，而是填写每行能够容纳的图标数量，范围为 1 到 12，建议使用 4 到 10。
+
+当前固定网格参数如下。
+
+- 左右留白均为 65 px
+- 单个图标槽位为 32 × 32 px
+- 图标列间距为 64 px
+
+宽度按 `96 × 图标数量 + 90` 计算。默认 6 列对应约 666 逻辑像素外框。
+
+### 开始菜单与搜索高度
+
+单位为 Windows 逻辑像素。`0` 表示使用系统高度。搜索页会跟随首页最近一次实际布局读数。
+
+### 首行图标顶部间距
+
+`-1` 表示自动模式。自动模式取首行左右留白的测量值，再应用“自动模式顶部上移量”。`0` 或正数表示直接指定图标上缘到玻璃面板上沿的逻辑像素距离。
+
+### 自动模式顶部上移量
+
+只在“首行图标顶部间距”为 `-1` 时生效。正数会让首行向上移动，负数会向下移动。默认值为 `10` 逻辑像素。
+
+### 玻璃透明度（%）
+
+输入框中的整数就是当前已保存并生效的百分比，范围为 `0` 到 `100`。数值越低越透明，数值越高越不透明，默认值为 `50`。首页、搜索页、文件夹展开层和任务栏搜索浮窗会同步使用该设置。
+
+## 修改和升级注意事项
+
+修改模组源码或用新版本覆盖旧版本前，必须先读取并保留旧版本已有的参数设置。当前版本的主要参数包括 `columns`、`height`、`topGap`、`autoTopOffset` 和 `opacity`。
+
+升级时应保留旧设置并迁移同名参数。新增设置使用默认值即可，不能因为替换源码或 DLL 而重置用户已经调整过的参数。除非用户明确要求恢复默认值，否则不要删除 Windhawk 的设置项、注册表值或旧版备份。
+
+请避免同时启用 Windows 11 Start Menu Styler、其他开始菜单尺寸模组或其他会修改 SearchHost 的模组。它们可能互相覆盖 XAML 属性或搜索浮窗尺寸。
+
+## 兼容性
+
+本机验证环境为 Windows 11 24H2 26100.9168、Windhawk 1.7.3、x64。模组注入以下进程。
+
+- `StartMenuExperienceHost.exe`
+- `SearchHost.exe`
+- `explorer.exe`
+
+Windows 更新后如果搜索浮窗暂时没有同步尺寸，可能需要等待 Windhawk 下载对应版本的 `twinui.pcshell.dll` 微软符号，然后重新打开开始菜单。
+
+## 安装方法
+
+推荐在 Windhawk 的本地模组编辑器中打开 `tinted-glass-start.wh.cpp`，编译并安装。编译完成后启用模组，再重新打开开始菜单。
+
+目录中提供的 DLL 是 x64 预编译版本。直接替换 DLL 时必须同时更新模组版本和库文件名，并先停用旧版，避免旧进程继续加载旧 DLL。更新前请先备份当前设置。
+
+## 恢复方法
+
+在 Windhawk 中停用 TintedGlass Start，再启用原来的 Windows 11 Start Menu Styler。不要同时启用两个开始菜单主题模组。Windhawk 的 ModsSource 目录中应保留旧版源文件备份，方便恢复。
+
+## 参考来源
+
+- [TintedGlass 主题参考](https://github.com/ramensoftware/windows-11-start-menu-styling-guide/tree/main/Themes/TintedGlass)
+- [开始菜单尺寸接口](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/start-menu-size.wh.cpp)
+- [Windows 11 Start Menu Styler](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/windows-11-start-menu-styler.wh.cpp)
+- [TranslucentTB 效果实现](https://github.com/TranslucentTB/TranslucentTB/tree/release/ExplorerTAP)
