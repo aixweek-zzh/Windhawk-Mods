@@ -2,7 +2,7 @@
 // @id              tinted-glass-start
 // @name            TintedGlass Start
 // @description     Windows 11 开始菜单和搜索 · 精简首页、玻璃背景、透明度与文件夹同步
-// @version         1.6.0
+// @version         1.6.1
 // @author          Local
 // @include         StartMenuExperienceHost.exe
 // @include         SearchHost.exe
@@ -44,7 +44,7 @@
   $description: 仅在首行图标顶部间距为 -1 时生效。正数向上缩短，负数向下增加，单位为逻辑像素。默认 10。
 - opacity: 50
   $name: 玻璃透明度（%）
-  $description: 当前输入框数值就是已生效的百分比，范围 0 到 100。数值越低越透明，数值越高越不透明。默认 50，保存后立即刷新首页、搜索页和任务栏搜索浮窗。
+  $description: 当前输入框数值就是已生效的百分比，范围 0 到 100。数值越低越透明，数值越高越不透明。默认 50，保存后立即刷新首页、文件夹、搜索页和任务栏搜索浮窗。
 */
 // ==/WindhawkModSettings==
 
@@ -880,7 +880,51 @@ void enforceHidden(const winrt::weak_ref<Elem>& weak) noexcept {
     } catch (...) { Wh_Log(L"固定区控件重新出现时隐藏失败 %08X", winrt::to_hresult()); }
 }
 
+// 文件夹只监听自身模板和实际底板。卸载或重读设置前先解绑，避免恢复时写回。
+struct FolderWatch {
+    winrt::weak_ref<Elem> target;
+    DP property{nullptr};
+    int64_t token{};
+    winrt::event_token loaded{};
+};
+std::vector<FolderWatch> folderWatches;
+winrt::weak_ref<Elem> folderModal;
+bool folderPending{}, stylingFolder{};
+
+void stopFolderWatches() {
+    for (auto& watch : folderWatches) {
+        try {
+            if (auto e = watch.target.get()) {
+                if (watch.property) e.UnregisterPropertyChangedCallback(watch.property, watch.token);
+                else e.Loaded(watch.loaded);
+            }
+        } catch (...) { Wh_Log(L"解除文件夹事件失败 %08X", winrt::to_hresult()); }
+    }
+    folderWatches.clear();
+    folderModal = {};
+    folderPending = false;
+}
+void queueFolder() noexcept {
+    if (stopping || stylingFolder || folderPending) return;
+    if (auto h = host.load()) folderPending = !!PostMessageW(h, refresh, 2, 0);
+}
+void watchFolder(const Elem& e, const DP& key = nullptr) {
+    if (!e) return;
+    for (auto& watch : folderWatches)
+        if (watch.property == key && watch.target.get() == e) return;
+    folderWatches.reserve(folderWatches.size()+1);
+    FolderWatch watch{winrt::make_weak(e), key};
+    if (key) {
+        watch.token = e.RegisterPropertyChangedCallback(key,
+            [](DependencyObject const&, DP const&) noexcept { queueFolder(); });
+    } else {
+        watch.loaded = e.Loaded([](auto const&, auto const&) noexcept { queueFolder(); });
+    }
+    folderWatches.push_back(std::move(watch));
+}
+
 void restore() {
+    stopFolderWatches();
     stopHiddenWatches();
     for (auto it = edits.rbegin(); it != edits.rend(); ++it) {
         try {
@@ -940,6 +984,97 @@ Elem child(const Elem& e, PCWSTR name) {
     }
     return nullptr;
 }
+// 仅检查图标列表的容器路径，保留编辑框、应用磁贴和点击空白处关闭的遮罩。
+void clearFolderFill(const Elem& e) {
+    DP key{nullptr};
+    if (e.try_as<Border>()) key = Border::BackgroundProperty();
+    else if (e.try_as<Panel>()) key = Panel::BackgroundProperty();
+    else if (e.try_as<Control>()) key = Control::BackgroundProperty();
+    else if (e.try_as<ContentPresenter>()) key = ContentPresenter::BackgroundProperty();
+    if (!key) return;
+    auto fill = e.GetValue(key).try_as<Brush>();
+    if (fill) {
+        auto solid = fill.try_as<SolidColorBrush>();
+        if ((solid && solid.Color().A == 255) || fill.try_as<AcrylicBrush>())
+            put(e, key, SolidColorBrush(Color{0,0,0,0}));
+    }
+    watchFolder(e, key);
+}
+
+// ContentControl 的内容可能由数据模板生成，只沿实际通往列表的路径处理背景。
+bool styleFolderList(const Elem& e, int depth = 0) {
+    if (!e || depth > 12) return false;
+    bool list = e.Name() == L"FolderList";
+    bool expanded = winrt::get_class_name(e) == L"StartMenu.ExpandedFolderList";
+    if (!list && !expanded && (e.try_as<ItemsControl>() ||
+        e.try_as<Primitives::ButtonBase>() || e.try_as<TextBox>())) return false;
+    bool matched = list || expanded;
+    if (!list && !e.try_as<ItemsControl>()) {
+        for (int i=0, n=V::GetChildrenCount(e); i<n; ++i) {
+            if (styleFolderList(V::GetChild(e, i).try_as<Elem>(), depth+1)) {
+                matched = true;
+                break;
+            }
+        }
+    }
+    if (matched) {
+        clearFolderFill(e);
+        if (expanded) watchFolder(e);
+    }
+    return matched;
+}
+
+void styleFolder() noexcept {
+    if (stylingFolder) return;
+    stylingFolder = true;
+    struct Reset { ~Reset() { stylingFolder = false; } } reset;
+    try {
+        auto modal = folderModal.get();
+        if (!modal || !glass.brush || stopping) return;
+        std::erase_if(folderWatches, [](auto& w) { return !w.target.get(); });
+        auto root = child(modal, L"Root");
+        if (!root) return;
+        watchFolder(root, UIElement::VisibilityProperty());
+        auto content = child(root, L"ContentControl").try_as<ContentControl>();
+        if (!content || !child(root, L"LightDismissLayer")) return;
+        // 关闭时底板只有 2×2。按模板层级定位，不依赖可见性、尺寸或动画完成时间。
+        Border plate{nullptr};
+        for (int i=0, n=V::GetChildrenCount(root); i<n; ++i) {
+            auto b = V::GetChild(root, i).try_as<Border>();
+            if (!b || !b.Name().empty()) continue;
+            if (plate) return; // 模板不明确时不改动其它背景。
+            plate = b;
+        }
+        if (!plate) return;
+        set(plate, Border::CornerRadiusProperty(), CornerRadius{14,14,14,14});
+        set(plate, Border::BorderThicknessProperty(), Thickness{});
+        background(plate, glass.brush);
+        watchFolder(plate, Border::BackgroundProperty());
+        watchFolder(content, ContentControl::ContentProperty());
+        watchFolder(content);
+        if (auto value = content.Content().try_as<Elem>()) watchFolder(value);
+        // 内容尚未装入时也保护外层，后续由加载或内容变更事件补齐列表路径。
+        if (!styleFolderList(content)) clearFolderFill(content);
+        if (diagnostic) {
+            wchar_t msg[192];
+            swprintf_s(msg, L"plate=%.0fx%.0f glass=%d visible=%d watches=%zu opacity=%d",
+                       plate.ActualWidth(), plate.ActualHeight(), int(plate.Background()==glass.brush),
+                       int(modal.Visibility()==Visibility::Visible), folderWatches.size(), opacity);
+            Wh_SetStringValue(L"FolderCheck", msg);
+        }
+    } catch (...) { Wh_Log(L"更新文件夹材质失败 %08X", winrt::to_hresult()); }
+}
+
+void bindFolder(const Elem& modal) {
+    if (folderModal.get() != modal) {
+        stopFolderWatches();
+        folderModal = winrt::make_weak(modal);
+        watchFolder(modal);
+        watchFolder(modal, UIElement::VisibilityProperty());
+    }
+    styleFolder();
+}
+
 void constrain(const Elem& e, bool horizontal, double v) {
     auto lo = horizontal ? Elem::MinWidthProperty() : Elem::MinHeightProperty();
     auto hi = horizontal ? Elem::MaxWidthProperty() : Elem::MaxHeightProperty();
@@ -953,7 +1088,6 @@ struct Layout {
     Elem frame{nullptr}, animation{nullptr}, menu{nullptr};
     Elem classic{nullptr}, launcher{nullptr};
     int surfaces{}, highlights{}, errors{}, visited{}, hidden{};
-    int folderSurfaces{};
     double panelW{}, panelH{};
     Elem panel{nullptr}, start{nullptr};
     GridView pinned{nullptr};
@@ -1020,7 +1154,7 @@ void alignFirstRow(const Layout& l) {
 }
 
 
-void decorate(const Elem& e, const Elem& parent, Layout& l, bool inFolder) {
+void decorate(const Elem& e, const Elem& parent, Layout& l) {
     auto name = e.Name();
     if (target == Target::Home) {
         if (name == L"LogoContainer") l.logos.push_back(e);
@@ -1058,16 +1192,6 @@ void decorate(const Elem& e, const Elem& parent, Layout& l, bool inFolder) {
     if (main && b.ActualWidth()>l.panelW && b.Visibility()==Visibility::Visible) {
         l.panel=b; l.panelW=b.ActualWidth(); l.panelH=b.ActualHeight();
     }
-    // 文件夹展开层是 StartMenu.FolderModal#StartFolderModal 下的大 Border，
-    // 与主菜单共用同一棵 XAML 树，但不属于 AcrylicBorder 命名路径。
-    // 选取文件夹内第一个足够大的容器，避免把文件夹中的单个应用卡片改成底板。
-    if (target == Target::Home && inFolder && !l.folderSurfaces &&
-        b.Visibility()==Visibility::Visible && b.ActualWidth()>220 && b.ActualHeight()>150) {
-        set(b, Border::CornerRadiusProperty(), CornerRadius{14,14,14,14});
-        background(b, glass.brush);
-        set(b, Border::BorderThicknessProperty(), Thickness{});
-        ++l.folderSurfaces;
-    }
     bool shadow = name == L"dropshadow" || name == L"StartDropShadow";
     bool field = name == L"TaskbarSearchBackground" || name == L"BorderElement";
     if (main || shadow || field) {
@@ -1090,10 +1214,12 @@ void decorate(const Elem& e, const Elem& parent, Layout& l, bool inFolder) {
         ++l.highlights;
     }
 }
-void walk(const Elem& e, const Elem& parent, Layout& l, int depth, bool inFolder=false) {
+void walk(const Elem& e, const Elem& parent, Layout& l, int depth) {
     if (!e || depth > 70 || ++l.visited > 14000) return;
     auto type = winrt::get_class_name(e);
-    bool nowFolder = inFolder || type == L"StartMenu.FolderModal";
+    if (target == Target::Home && type == L"StartMenu.FolderModal" && e.Name() == L"StartFolderModal") {
+        try { bindFolder(e); } catch (...) { ++l.errors; }
+    }
     if (depth <= 12) {
         if (type == L"StartDocked.StartSizingFrame") l.classic = e;
         if (type == L"StartDocked.LauncherFrame") l.launcher = e;
@@ -1104,9 +1230,9 @@ void walk(const Elem& e, const Elem& parent, Layout& l, int depth, bool inFolder
             }
         }
     }
-    try { decorate(e, parent, l, nowFolder); } catch (...) { ++l.errors; }
+    try { decorate(e, parent, l); } catch (...) { ++l.errors; }
     for (int i=0, n=V::GetChildrenCount(e); i<n && l.visited<14000; ++i)
-        walk(V::GetChild(e, i).try_as<Elem>(), e, l, depth+1, nowFolder);
+        walk(V::GetChild(e, i).try_as<Elem>(), e, l, depth+1);
 }
 
 void apply(HWND h) {
@@ -1234,6 +1360,10 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, DWORD_PTR) {
             return 0;
         }
         if (msg == refresh) {
+            if (wp == 2) {
+                if (folderPending) { folderPending = false; styleFolder(); }
+                return 0;
+            }
             if (wp == 1) {
                 restore();
                 columns=configuredColumns();
