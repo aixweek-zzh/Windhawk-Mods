@@ -17,6 +17,14 @@
 | :--- | :--- | :---: | :--- |
 | **[TintedGlass Start](./TintedGlass%20Start/README.md)** | 为开始菜单、搜索页和固定应用文件夹添加玻璃效果，支持调整布局与透明度。 | `v1.6.1` | [源码](./TintedGlass%20Start/tinted-glass-start.wh.cpp) · [目录](./TintedGlass%20Start/) |
 
+<p align="center">
+  <a href="./TintedGlass%20Start/示例图.png">
+    <img src="./TintedGlass%20Start/示例图.png" alt="TintedGlass Start 开始菜单的半透明玻璃背景与七列固定应用布局" width="480">
+  </a>
+  <br>
+  <sub>TintedGlass Start · 点击查看原图</sub>
+</p>
+
 **TintedGlass Start 快速导航**　[调整布局与透明度](./TintedGlass%20Start/README.md#设置说明) · [查看兼容性](./TintedGlass%20Start/README.md#兼容性) · [恢复原有样式](./TintedGlass%20Start/README.md#恢复方法)
 
 ## 快速安装

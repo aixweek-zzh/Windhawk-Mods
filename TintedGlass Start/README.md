@@ -2,6 +2,14 @@
 
 这是一个面向 Windows 11 的 Windhawk 开始菜单模组。它只保留 TintedGlass 风格的玻璃材质，并补充开始菜单、搜索页和任务栏搜索浮窗的布局控制。
 
+<p align="center">
+  <a href="./示例图.png">
+    <img src="./示例图.png" alt="TintedGlass Start 开始菜单的半透明玻璃背景与七列固定应用布局" width="720">
+  </a>
+  <br>
+  <sub>七列固定应用布局与玻璃背景 · 点击查看原图</sub>
+</p>
+
 ## 已实现功能
 
 - 首页隐藏顶部搜索框、“已固定”标题和右侧“显示简略信息”按钮。
